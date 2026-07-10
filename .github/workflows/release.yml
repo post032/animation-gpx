@@ -46,7 +46,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: macos-13
+          - runner: macos-15-intel
             arch: amd64
             label: Intel
           - runner: macos-14
