@@ -43,6 +43,8 @@ GitHub Actions соберёт Windows Setup, два macOS DMG и Linux AppImage,
 
 Установщики пока не подписаны цифровым сертификатом. Поэтому Windows SmartScreen и macOS Gatekeeper могут показать предупреждение. Для публичного коммерческого распространения потребуются сертификат подписи кода Windows и учётная запись Apple Developer для подписи и notarization.
 
+Обе сборки macOS совместимы с macOS 12 Monterey и новее. Для Mac на Intel используется файл `macOS-amd64.dmg`, для Mac с Apple M1/M2/M3/M4 — `macOS-arm64.dmg`.
+
 ### Что работает без интернета
 
 Интерфейс, GPX-парсер и анимация полностью локальны. Подложки OpenStreetMap и OpenTopoMap по-прежнему загружаются из интернета. Для полностью автономного режима потребуется добавить локальное хранилище тайлов/MBTiles.
