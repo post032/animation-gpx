@@ -60,7 +60,10 @@ func main() {
 	})
 	mux.Handle("/", http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		response.Header().Set("X-Content-Type-Options", "nosniff")
-		response.Header().Set("Referrer-Policy", "no-referrer")
+		// Public tile providers, including OpenStreetMap, require a valid
+		// Referer header to enforce their usage policy. Send only the local
+		// application's origin, never the full path or user data.
+		response.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		files.ServeHTTP(response, request)
 	}))
 
