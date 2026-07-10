@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GPX Motion
+Comment=Просмотр и анимация GPX-треков
+Exec=gpx-motion
+Icon=gpx-motion
+Categories=Utility;Geography;
+Terminal=false
