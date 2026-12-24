@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import TrackMap from './lib/TrackMap.svelte';
-  import { parseGpx } from './lib/gpx';
+  import { parseGpx, speedKmhAt, startOffset, timeline } from './lib/gpx';
   import type { GpxTrack } from './lib/types';
 
   let tracks = $state<GpxTrack[]>([]);
@@ -15,11 +15,32 @@
   let trackPanelElement = $state<HTMLElement>();
   let frame = 0;
   let lastFrame = 0;
+  let tracksCollapsed = $state(false);
+  let welcomeCollapsed = $state(false);
   let dragDepth = $state(0);
   let panelPosition = $state<{ x: number; y: number } | null>(null);
   let panelDrag = $state<{ offsetX: number; offsetY: number } | null>(null);
 
-  const duration = $derived(tracks.length ? Math.max(...tracks.map((track) => track.duration)) : 0);
+  let synchronize = $state(true);
+  const { origin, duration } = $derived(timeline(tracks, synchronize));
+  const speedFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const clock = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'medium' });
+  const calendar = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short' });
+  const showDate = $derived(origin !== null && calendar.format(origin) !== calendar.format(origin + duration * 1000));
+
+  function playerTime(seconds: number) {
+    if (origin === null) return formatTime(seconds);
+    const instant = origin + Math.round(seconds * 1000);
+    return (showDate ? calendar.format(instant) + ' ' : '') + clock.format(instant);
+  }
+
+  function resetPlayback() {
+    cancelAnimationFrame(frame);
+    playing = false;
+    lastFrame = 0;
+    currentTime = 0;
+  }
+
   const totalDistance = $derived(tracks.reduce((sum, track) => sum + track.distance, 0));
 
   onMount(() => {
@@ -61,14 +82,17 @@
     const added = results.filter((result): result is PromiseFulfilledResult<GpxTrack> => result.status === 'fulfilled').map((result) => result.value);
     const failed = results.filter((result) => result.status === 'rejected');
     tracks = [...tracks, ...added];
-    if (added.length) { currentTime = 0; playing = false; fitToken += 1; }
+    if (added.length) { tracksCollapsed = false; resetPlayback(); fitToken += 1; }
     if (failed.length) message = `Не удалось прочитать ${failed.length} ${failed.length === 1 ? 'файл' : 'файла'}`;
     if (fileInput) fileInput.value = '';
   }
 
   function removeTrack(id: string) {
+    const previousOrigin = origin;
     tracks = tracks.filter((track) => track.id !== id);
-    currentTime = Math.min(currentTime, tracks.length ? Math.max(...tracks.map((track) => track.duration)) : 0);
+    if (!tracks.length) return resetPlayback();
+    const shift = previousOrigin !== null && origin !== null ? (origin - previousOrigin) / 1000 : 0;
+    currentTime = Math.max(0, Math.min(currentTime - shift, duration));
   }
 
   function toggleTrack(id: string) {
@@ -135,48 +159,81 @@
   </header>
 
   <section class="workspace" bind:this={workspaceElement}>
-    <TrackMap {tracks} {currentTime} {fitToken} />
+    <TrackMap {tracks} {currentTime} {origin} {fitToken} />
 
     {#if !tracks.length}
-      <div class="empty-card">
-        <div class="route-icon"><span></span><span></span></div>
-        <p class="eyebrow">Начните путешествие</p>
-        <h1>Оживите свои<br /><em>маршруты</em></h1>
-        <p class="lead">Загрузите несколько GPX-файлов, сравните треки и посмотрите, как развивалось движение.</p>
-        <button class="primary" onclick={() => fileInput.click()}>Выбрать GPX-файлы <span>→</span></button>
-        <small>или перетащите их прямо на карту</small>
+      <div class="empty-card" class:collapsed={welcomeCollapsed}>
+        <button
+          class="panel-toggle"
+          aria-expanded={!welcomeCollapsed}
+          aria-label={welcomeCollapsed ? 'Развернуть стартовую панель' : 'Свернуть стартовую панель'}
+          title={welcomeCollapsed ? 'Развернуть стартовую панель' : 'Свернуть стартовую панель'}
+          onclick={() => welcomeCollapsed = !welcomeCollapsed}
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d={welcomeCollapsed ? 'M6 3l7 7-7 7' : 'M3 12l7-7 7 7'} />
+          </svg>
+        </button>
+        {#if !welcomeCollapsed}
+          <div class="route-icon"><span></span><span></span></div>
+          <p class="eyebrow">Начните путешествие</p>
+          <h1>Оживите свои<br /><em>маршруты</em></h1>
+          <p class="lead">Загрузите несколько GPX-файлов, сравните треки и посмотрите, как развивалось движение.</p>
+          <button class="primary" onclick={() => fileInput.click()}>Выбрать GPX-файлы <span>→</span></button>
+          <small>или перетащите их прямо на карту</small>
+        {/if}
       </div>
     {:else}
       <aside
         class="track-panel"
+        class:collapsed={tracksCollapsed}
         class:dragging={panelDrag !== null}
         bind:this={trackPanelElement}
         style={panelPosition ? `left:${panelPosition.x}px;top:${panelPosition.y}px;transform:none` : undefined}
       >
-        <div class="panel-title" class:dragging={panelDrag !== null} role="toolbar" tabindex="0" aria-label="Перемещение и управление панелью треков" onpointerdown={startPanelDrag}>
-          <div><span class="drag-hint">⠿ Перетащить</span><span class="eyebrow">Маршруты</span><h2>Ваши треки</h2></div>
-          <button title="Показать все треки" onpointerdown={(event) => event.stopPropagation()} onclick={() => fitToken += 1}>⌗</button>
-        </div>
-        <div class="track-list">
-          {#each tracks as track (track.id)}
-            <article class:muted={!track.visible}>
-              <button class="visibility" title="Показать или скрыть" onclick={() => toggleTrack(track.id)}><span style:background={track.color}></span></button>
-              <div class="track-info">
-                <strong>{track.name}</strong>
-                <small>{formatDistance(track.distance)} · {formatTime(track.duration)}{track.hasTime ? '' : ' · без времени'}</small>
-                <label class="cursor-picker">
-                  <span>Курсор</span>
-                  <select value={track.cursor} onchange={(event) => setCursor(track.id, event.currentTarget.value as GpxTrack['cursor'])}>
-                    <option value="dog">🐕 Собака</option>
-                    <option value="person">🏃 Человек</option>
-                  </select>
-                </label>
-              </div>
-              <button class="remove" title="Удалить трек" onclick={() => removeTrack(track.id)}>×</button>
-            </article>
-          {/each}
-        </div>
-        <button class="more" onclick={() => fileInput.click()}>＋ Ещё один трек</button>
+        <button
+          class="panel-toggle"
+          aria-expanded={!tracksCollapsed}
+          aria-label={tracksCollapsed ? 'Развернуть панель треков' : 'Свернуть панель треков'}
+          title={tracksCollapsed ? 'Развернуть панель треков' : 'Свернуть панель треков'}
+          onclick={() => tracksCollapsed = !tracksCollapsed}
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d={tracksCollapsed ? 'M6 3l7 7-7 7' : 'M3 12l7-7 7 7'} />
+          </svg>
+        </button>
+        {#if !tracksCollapsed}
+          <div class="panel-title" class:dragging={panelDrag !== null} role="toolbar" tabindex="0" aria-label="Перемещение и управление панелью треков" onpointerdown={startPanelDrag}>
+            <div><span class="drag-hint">⠿ Перетащить</span><span class="eyebrow">Маршруты</span><h2>Ваши треки</h2></div>
+            <button title="Показать все треки" onpointerdown={(event) => event.stopPropagation()} onclick={() => fitToken += 1}>⌗</button>
+          </div>
+          <div class="track-list">
+            {#each tracks as track (track.id)}
+              {@const kmh = speedKmhAt(track, currentTime - startOffset(track, origin))}
+              <article class:muted={!track.visible}>
+                <button class="visibility" title="Показать или скрыть" onclick={() => toggleTrack(track.id)}><span style:background={track.color}></span></button>
+                <div class="track-info">
+                  <div class="track-heading">
+                    <strong>{track.name}</strong>
+                    <span class="track-speed" title={kmh === null ? 'Нет данных о времени' : 'Скорость между соседними точками GPX'}>
+                      {kmh === null ? '—' : speedFormat.format(kmh)} км/ч
+                    </span>
+                  </div>
+                  <small>{formatDistance(track.distance)} · {formatTime(track.duration)}{track.hasTime ? '' : ' · без времени'}</small>
+                  <label class="cursor-picker">
+                    <span>Курсор</span>
+                    <select value={track.cursor} onchange={(event) => setCursor(track.id, event.currentTarget.value as GpxTrack['cursor'])}>
+                      <option value="dog">🐕 Собака</option>
+                      <option value="person">🏃 Человек</option>
+                    </select>
+                  </label>
+                </div>
+                <button class="remove" title="Удалить трек" onclick={() => removeTrack(track.id)}>×</button>
+              </article>
+            {/each}
+          </div>
+          <button class="more" onclick={() => fileInput.click()}>＋ Ещё один трек</button>
+        {/if}
       </aside>
     {/if}
 
@@ -185,12 +242,23 @@
     {#if tracks.length}
       <div class="player">
         <button class="play" onclick={togglePlay} aria-label={playing ? 'Пауза' : 'Воспроизвести'}>{playing ? 'Ⅱ' : '▶'}</button>
-        <span class="time current">{formatTime(currentTime)}</span>
-        <input aria-label="Время" type="range" min="0" max={duration || 1} step="0.01" bind:value={currentTime} />
-        <span class="time">{formatTime(duration)}</span>
-        <div class="speed">
-          {#each [1, 2, 4, 6, 8, 10] as value}<button class:active={speed === value} onclick={() => speed = value}>{value}×</button>{/each}
+        <div class="timeline">
+          <div class="time">
+            <strong>{playerTime(currentTime)}</strong>
+            <span>{playerTime(duration)}</span>
+          </div>
+          <input aria-label="Время" aria-valuetext={playerTime(currentTime)} type="range" min="0" max={duration || 1} step="any" bind:value={currentTime} />
         </div>
+        {#if tracks.some(track => track.hasTime)}
+          <button class="mode" aria-pressed={synchronize} title="Переключить режим синхронизации" onclick={() => { synchronize = !synchronize; resetPlayback(); }}>
+            {synchronize ? 'Время GPX' : 'Общий старт'}
+          </button>
+        {/if}
+        <select class="speed" aria-label="Скорость воспроизведения" bind:value={speed}>
+          {#each [1, 2, 4, 6, 8, 10, 15, 20, 25, 30, 40, 50, 60, 75, 90, 100] as value}
+            <option value={value}>{value}×</option>
+          {/each}
+        </select>
       </div>
     {/if}
   </section>

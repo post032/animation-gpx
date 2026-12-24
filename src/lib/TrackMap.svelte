@@ -2,9 +2,9 @@
   import { onMount } from 'svelte';
   import L from 'leaflet';
   import type { GpxTrack } from './types';
-  import { pointAt } from './gpx';
+  import { pointAt, startOffset } from './gpx';
 
-  let { tracks, currentTime, fitToken }: { tracks: GpxTrack[]; currentTime: number; fitToken: number } = $props();
+  let { tracks, currentTime, origin, fitToken }: { tracks: GpxTrack[]; currentTime: number; origin: number | null; fitToken: number } = $props();
   let container: HTMLDivElement;
   let map: L.Map | undefined;
   const lines = new Map<string, L.Polyline>();
@@ -65,7 +65,7 @@
       if (track.visible) {
         if (!map.hasLayer(line)) line.addTo(map);
         if (!map.hasLayer(marker!)) marker!.addTo(map);
-        marker!.setLatLng(pointAt(track, currentTime));
+        marker!.setLatLng(pointAt(track, currentTime - startOffset(track, origin)));
       } else {
         line.remove();
         marker!.remove();

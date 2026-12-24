@@ -38,7 +38,7 @@ export async function parseGpx(file: File, colorIndex: number): Promise<GpxTrack
     throw new Error('В GPX найдены точки с неверными координатами');
   }
 
-  const timed = points.every((point) => Number.isFinite(point.time));
+  const timed = points.every((point, i) => Number.isFinite(point.time) && (i === 0 || point.time! >= points[i - 1].time!));
   const firstTime = points[0].time ?? 0;
   const measuredDuration = timed ? Math.max(0, (points.at(-1)!.time! - firstTime) / 1000) : 0;
   let totalDistance = 0;
@@ -71,11 +71,7 @@ export async function parseGpx(file: File, colorIndex: number): Promise<GpxTrack
   };
 }
 
-export function pointAt(track: GpxTrack, seconds: number): [number, number] {
-  const points = track.points;
-  if (seconds <= 0) return [points[0].lat, points[0].lon];
-  if (seconds >= track.duration) return [points.at(-1)!.lat, points.at(-1)!.lon];
-
+function segmentAt(points: TrackPoint[], seconds: number): [TrackPoint, TrackPoint] {
   let low = 0;
   let high = points.length - 1;
   while (low + 1 < high) {
@@ -83,9 +79,35 @@ export function pointAt(track: GpxTrack, seconds: number): [number, number] {
     if (points[middle].progress <= seconds) low = middle;
     else high = middle;
   }
-  const a = points[low];
-  const b = points[high];
+  return [points[low], points[high]];
+}
+
+export function speedKmhAt(track: GpxTrack, seconds: number): number | null {
+  if (!track.hasTime) return null;
+  if (seconds < 0 || seconds >= track.duration) return 0;
+  const [a, b] = segmentAt(track.points, seconds);
+  const elapsed = b.progress - a.progress;
+  return elapsed > 0 ? distance(a, b) * 3.6 / elapsed : null;
+}
+
+export function pointAt(track: GpxTrack, seconds: number): [number, number] {
+  const points = track.points;
+  if (seconds <= 0) return [points[0].lat, points[0].lon];
+  if (seconds >= track.duration) return [points.at(-1)!.lat, points.at(-1)!.lon];
+
+  const [a, b] = segmentAt(points, seconds);
   const span = b.progress - a.progress;
   const ratio = span > 0 ? (seconds - a.progress) / span : 0;
   return [a.lat + (b.lat - a.lat) * ratio, a.lon + (b.lon - a.lon) * ratio];
+}
+
+export function startOffset(track: GpxTrack, origin: number | null) {
+  return origin !== null && track.hasTime ? (track.points[0].time! - origin) / 1000 : 0;
+}
+
+export function timeline(tracks: GpxTrack[], synchronize: boolean) {
+  const starts = synchronize ? tracks.filter(t => t.hasTime).map(t => t.points[0].time!) : [];
+  const origin = starts.length ? Math.min(...starts) : null;
+  const duration = Math.max(0, ...tracks.map(t => startOffset(t, origin) + t.duration));
+  return { origin, duration };
 }
